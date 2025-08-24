@@ -18,8 +18,10 @@ export default function ControllerLayout() {
 		error: '',
 	});
 
+	const ip = '192.168.4.1:5000';
+
 	const isConnected = useConnectionMonitor({
-		pingUrl: 'http://10.0.0.114:5000/heartbeat',
+		pingUrl: `http://${ip}/heartbeat`,
 		intervalMs: 5000,
 		timeoutMs: 4000,
 	});
@@ -27,7 +29,7 @@ export default function ControllerLayout() {
 	const ws = useRef<WebSocket | null>(null);
 
 	useEffect(() => {
-		ws.current = new WebSocket('ws://10.0.0.114:5000/setAllMotorSpeed/ws');
+		ws.current = new WebSocket(`ws://${ip}/setAllMotorSpeed/ws`);
 		ws.current.onopen = () => {
 			setConnectionStatus({
 				...connectionStatus,
@@ -84,7 +86,7 @@ export default function ControllerLayout() {
 
 	const handleEmergencyStop = () => {
 		if (isEstopEngaged || !isConnected) return;
-		fetch('http://10.0.0.114:5000/estop', {
+		fetch(`http://${ip}/estop`, {
 			method: 'GET',
 			mode: 'no-cors',
 		}).catch(err => console.error(err));
