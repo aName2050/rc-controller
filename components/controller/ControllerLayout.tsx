@@ -1,109 +1,45 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useController } from '@/hooks/useController';
 import Joystick from './Joystick';
 import Slider from './Slider';
 import ControlButton from './ControlButton';
 import StatusDisplay from './StatusDisplay';
-import { useConnectionMonitor } from '@/hooks/useConnectionMonitor';
 
 export default function ControllerLayout() {
 	const [leftSpeed, setLeftSpeed] = useState(0);
 	const [rightSpeed, setRightSpeed] = useState(0);
 	const [joystickPos, setJoystickPos] = useState({ x: 0, y: 0 });
 	const [isEstopEngaged, setIsEstopEngaged] = useState(false);
-	const [connectionStatus, setConnectionStatus] = useState({
-		heartbeat: false,
-		websocket: 'disconnected',
-		error: '',
-	});
 
-	const ip = '192.168.4.1:5000';
-
-	const isConnected = useConnectionMonitor({
-		pingUrl: `http://${ip}/heartbeat`,
-		intervalMs: 5000,
-		timeoutMs: 4000,
-	});
-
-	const ws = useRef<WebSocket | null>(null);
-
-	useEffect(() => {
-		ws.current = new WebSocket(`ws://${ip}/setAllMotorSpeed/ws`);
-		ws.current.onopen = () => {
-			setConnectionStatus({
-				...connectionStatus,
-				websocket: 'connected',
-			});
-		};
-		ws.current.onclose = () =>
-			setConnectionStatus({
-				...connectionStatus,
-				websocket: 'disconnected',
-			});
-
-		ws.current.onmessage = e => {
-			if (isEstopEngaged) return;
-			const data = JSON.parse(e.data);
-
-			if (data.t == 'error') {
-				setConnectionStatus({
-					...connectionStatus,
-					error: data.m,
-				});
-			} else if (data.t == 'msg') {
-				if (data.m == 'E-STOP') {
-					setIsEstopEngaged(true);
-					console.warn('E-STOP ENGAGED');
-				}
-			} else if (data.t == 'ack') {
-				setLeftSpeed(data.l);
-				setRightSpeed(data.r);
-			}
-		};
-
-		ws.current.onerror = e => console.error('WS Error:', e);
-
-		return () => ws.current?.close();
-	}, []);
+	const controller = useController();
 
 	const handleMotorChange = (side: 'left' | 'right', value: number) => {
-		if (side === 'left') {
+		if (side == 'left') {
 			setLeftSpeed(value);
-		} else {
+		} else if (side == 'right') {
 			setRightSpeed(value);
 		}
 
-		sendMotorData(leftSpeed, rightSpeed);
+		// controller.setTank(leftSpeed, rightSpeed);
 	};
 
 	const handleBrake = () => {
 		setLeftSpeed(0);
 		setRightSpeed(0);
 		setJoystickPos({ x: 0, y: 0 });
-		sendMotorData(0, 0);
+
+		controller.brake();
 	};
 
 	const handleEmergencyStop = () => {
-		if (isEstopEngaged || !isConnected) return;
-		fetch(`http://${ip}/estop`, {
-			method: 'GET',
-			mode: 'no-cors',
-		}).catch(err => console.error(err));
-		handleBrake();
+		if (isEstopEngaged) return;
+
+		controller.brake();
+		controller.estop();
+
 		setIsEstopEngaged(true);
-	};
-
-	const sendMotorData = (left: number, right: number) => {
-		if (!ws.current || ws.current.readyState !== WebSocket.OPEN || isEstopEngaged) return;
-
-		ws.current?.send(
-			JSON.stringify({
-				t: 'motorUpdate',
-				l: left,
-				r: right,
-			})
-		);
 	};
 
 	return (
@@ -112,32 +48,42 @@ export default function ControllerLayout() {
 				<h1 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-500 to-cyan-400">RC Car Controller</h1>
 			</header>
 
-			<StatusDisplay isConnected={isConnected && connectionStatus.websocket === 'connected'} heartbeat={isConnected} websocket={connectionStatus.websocket as 'connected' | 'disconnected'} error={connectionStatus.error} />
-
+			<StatusDisplay bridgeConnected={controller.isConnected} robotConnected={controller.isRobotConnected} heartbeat={controller.isConnected} enabled={controller.isEnabledUI} error="" />
 			<div className="w-full flex justify-center mb-6 space-x-10">
-				<div className="flex flex-col items-center">
+				{/* <div className="flex flex-col items-center">
 					<span className="text-sm text-cyan-400 mb-2 text-center">L</span>
 					<Slider value={leftSpeed} onChange={(v: number) => handleMotorChange('left', v)} min={-1} max={1} colorClass="from-green-500 to-blue-500" />
-				</div>
+				</div> */}
 				<Joystick
 					onMove={(x, y) => {
+						controller.setArcade(x, y);
+
 						const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
-						const left = Math.round(clamp(y + x, -1, 1) * 100) / 100;
-						const right = -Math.round(clamp(y - x, -1, 1) * 100) / 100;
-						setLeftSpeed(left);
-						setRightSpeed(right);
-						sendMotorData(left, right);
+
+						setLeftSpeed(Math.round(clamp(y + x, -1, 1) * 100) / 100);
+						setRightSpeed(-Math.round(clamp(y - x, -1, 1) * 100) / 100);
 					}}
 					onRelease={handleBrake}
 				/>
-				<div className="flex flex-col items-center">
+				{/* <div className="flex flex-col items-center">
 					<span className="text-sm text-cyan-400 mb-2 text-center">R</span>
 					<Slider value={rightSpeed} onChange={(v: number) => handleMotorChange('right', v)} min={-1} max={1} colorClass="from-green-500 to-blue-500" />
-				</div>
+				</div> */}
 			</div>
 
 			<div className="w-full grid grid-cols-2 gap-4 mt-0 mb-8">
-				<ControlButton label="BRAKE" onClick={handleBrake} colorClass="from-yellow-500 to-orange-500" />
+				<ControlButton
+					label={controller.isEnabledUI ? 'DISABLE' : 'ENABLE'}
+					onClick={() => {
+						if (controller.isEnabledUI) {
+							controller.disable();
+						} else {
+							controller.enable();
+						}
+					}}
+					colorClass={controller.isEnabledUI ? 'from-yellow-500 to-orange-500' : 'from-green-600 to-green-500'}
+					isEngaged={isEstopEngaged || !controller.isConnected || !controller.isRobotConnected}
+				/>
 				<ControlButton
 					label={isEstopEngaged ? 'E-STOP ENGAGED' : 'E-STOP'}
 					onClick={handleEmergencyStop}
