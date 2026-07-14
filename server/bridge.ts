@@ -96,7 +96,6 @@ export class Bridge extends EventEmitter {
 			}
 
 			case Protocol.PACKET_TELEMETRY: {
-				console.log('[Bridge] Telemetry');
 				this.lastRobotSeen = Date.now();
 				this.emit('telemetry', packet);
 				break;
